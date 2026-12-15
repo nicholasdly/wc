@@ -1,12 +1,11 @@
 #include <ctype.h>
-#include <errno.h>
+#include <err.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
-#include <err.h>
+#include <unistd.h>
 
-#define BSIZE 64000
+#define BUF_SIZE 65536
 
 typedef struct {
     bool lines;
@@ -20,32 +19,10 @@ typedef struct {
     unsigned long long bytes;
 } Counts;
 
-static bool is_opt(const char* arg) {
-    return arg[0] == '-';
-}
-
-static void parse(Options* opts, const char* arg) {
-    for (size_t i = 1; arg[i] != '\0'; i++) {
-        switch (arg[i]) {
-            case 'l':
-                opts->lines = true;
-                break;
-            case 'w':
-                opts->words = true;
-                break;
-            case 'c':
-                opts->bytes = true;
-                break;
-            default:
-                err(1, "illegal option -- %c", arg[i]);
-        }
-    }
-}
-
 static Counts count(FILE* fp) {
     Counts counts = {0, 0, 0};
 
-    unsigned char buf[BSIZE];
+    static unsigned char buf[BUF_SIZE];
     size_t n;
 
     bool in_word = false;
@@ -88,62 +65,66 @@ static void display(const Counts* counts, const Options* opts, const char* suffi
 
 int main(int argc, char* argv[]) {
     int status = 0;
-    FILE* fp = stdin;
 
     Options opts = {false, false, false};
-    Counts counts = {0, 0, 0};
     Counts total = {0, 0, 0};
 
-    int i = 1; // The current argument index.
-    int offset = 0; // The current argument index, excluding options.
-
-    // Attempt to parse options, stopping at the first non-option.
-    while (i < argc && is_opt(argv[i])) {
-        parse(&opts, argv[i]);
-        i++;
+    int opt;
+    while ((opt = getopt(argc, argv, "clw")) != -1) {
+        switch (opt) {
+            case 'c':
+                opts.bytes = true;
+                break;
+            case 'l':
+                opts.lines = true;
+                break;
+            case 'w':
+                opts.words = true;
+                break;
+            case '?':
+            default:
+                fprintf(stderr, "usage: wc [-clw] [file ...]\n");
+                exit(1);
+        }
     }
 
-    // Attempt to read all other arguments as files.
-    for (; offset < argc - i; offset++) {
-        fp = fopen(argv[i + offset], "r");
+    // From here on, `argv` holds only the file operands.
+    argc -= optind;
+    argv += optind;
+
+    if (argc == 0) {
+        Counts counts = count(stdin);
+        if (ferror(stdin)) err(1, "stdin: read");
+        display(&counts, &opts, NULL);
+    }
+
+    for (int f = 0; f < argc; f++) {
+        FILE* fp = fopen(argv[f], "r");
         if (fp == NULL) {
-            warn("%s: open", argv[i + offset]);
+            warn("%s: open", argv[f]);
             status = 1;
             continue;
         }
 
-        counts = count(fp);
-        if (ferror(fp)) {
-            fclose(fp);
-            warn("%s: read", argv[i + offset]);
-            status = 1;
-            continue;
-        }
-
+        Counts counts = count(fp);
+        bool failed = ferror(fp);
         fclose(fp);
-        display(&counts, &opts, argv[i + offset]);
+
+        if (failed) {
+            warn("%s: read", argv[f]);
+            status = 1;
+            continue;
+        }
+
+        display(&counts, &opts, argv[f]);
 
         total.lines += counts.lines;
         total.words += counts.words;
         total.bytes += counts.bytes;
     }
 
-    // Since offset is the current argument index excluding options, offset is
-    // equal to the number of files attempted to be read at this point.
-    if (offset == 0) {
-        counts = count(fp);
-        if (ferror(fp)) {
-            err(1, "stdin: read");
-        }
-
-        display(&counts, &opts, NULL);
-    } else if (offset > 1) {
-        display(&total, &opts, "total");
-    }
-
-    if (ferror(stdout)) {
-        err(1, "stdout: write");
-    }
+    if (argc > 1) display(&total, &opts, "total");
+    if (fflush(stdout) != 0 || ferror(stdout)) err(1, "stdout: write");
 
     return status;
 }

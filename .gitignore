@@ -45,5 +45,6 @@ obj/
 # Editor / IDE specific
 .vscode/
 .idea/
+.zed/
 *.swp
 *~

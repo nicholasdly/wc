@@ -1,29 +1,28 @@
+#include <stdbool.h>
 #include <ctype.h>
 #include <stdio.h>
 
 int main(void) {
-    int lines = 0;
-    int words = 0;
-    int bytes = 0;
+    unsigned long long lines = 0;
+    unsigned long long words = 0;
+    unsigned long long bytes = 0;
 
     int ch;
-    int wl = 0;
+    bool word = false;
 
     while ((ch = getchar()) != EOF) {
         if (ch == '\n') lines++;
 
         if (isspace(ch)) {
-            wl = 0;
-        } else if (wl == 0) {
+            word = false;
+        } else if (!word) {
             words++;
-            wl++;
-        } else {
-            wl++;
+            word = true;
         }
 
         bytes++;
     }
 
-    printf("%8d%8d%8d\n", lines, words, bytes);
+    printf("%8llu%8llu%8llu\n", lines, words, bytes);
     return 0;
 }

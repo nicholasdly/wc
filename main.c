@@ -23,6 +23,6 @@ int main(void) {
         bytes++;
     }
 
-    printf("%8llu%8llu%8llu\n", lines, words, bytes);
+    printf(" %7llu %7llu %7llu\n", lines, words, bytes);
     return 0;
 }

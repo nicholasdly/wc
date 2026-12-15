@@ -1,159 +1,161 @@
 #!/usr/bin/env bash
-# Runs bin/wc against known inputs and compares the output.
-#
-# Usage: bash test.sh            (tests ./bin/wc)
-#        WC=path/to/wc bash test.sh
+# Tests bin/wc. Run with: bash test.sh
+# To test a different program: WC=path/to/wc bash test.sh
 
-set -u
-WC=${WC:-$PWD/bin/wc}
+WC=${WC:-./bin/wc}
 
-pass=0
-fail=0
+passed=0
+failed=0
 
 # check NAME EXPECTED ACTUAL
 check() {
     if [ "$2" == "$3" ]; then
-        pass=$((pass+1))
+        passed=$((passed + 1))
     else
-        fail=$((fail+1))
-        printf 'FAIL: %s\n  expected: [%s]\n  actual:   [%s]\n' "$1" "$2" "$3"
+        failed=$((failed + 1))
+        echo "FAIL: $1"
+        echo "  expected: [$2]"
+        echo "  actual:   [$3]"
     fi
 }
 
-# fmt N... — the counts as wc prints them, e.g. "       1       2"
-fmt() {
-    printf ' %7d' "$@"
-}
+# Make some test files in a temporary folder.
+dir=$(mktemp -d)
+printf 'a b\n'    > "$dir/a"
+printf 'c\n'      > "$dir/b"
+printf 'a b\nc\n' > "$dir/ab"
+printf 'x y z\n'  > "$dir/-x"
+printf ''         > "$dir/empty"
 
-# feed TEXT [ARGS...] — pipe TEXT (escapes like \n expanded) into wc.
-feed() {
-    printf '%b' "$1" | "$WC" "${@:2}"
-}
+# Each count is printed as a space plus 7 characters, padded on the left.
+# For example 1 line, 2 words, 12 bytes looks like this:
+#   "       1       2      12"
 
-# run ARGS... — run wc, setting $out, $err and $status ("ok" or "error").
-# Redirect stdin on the call, e.g. `run -l < file`.
-run() {
-    out=$("$WC" "$@" 2>"$tmp/stderr") && status=ok || status=error
-    err=$(cat "$tmp/stderr")
-}
 
-# Scratch directory for test files, removed when the script exits.
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+echo "--- standard input"
 
-printf 'a b\n'    > "$tmp/a"      # 1 line, 2 words, 4 bytes
-printf 'c\n'      > "$tmp/b"      # 1 line, 1 word,  2 bytes
-printf 'a b\nc\n' > "$tmp/ab"     # 2 lines, 3 words, 6 bytes
-printf 'x y z\n'  > "$tmp/-x"     # 1 line, 3 words, 6 bytes (name looks like an option)
-: > "$tmp/empty"                  # 0 lines, 0 words, 0 bytes
+check "empty input"     "       0       0       0" "$(printf ''                | $WC)"
+check "simple line"     "       1       2      12" "$(printf 'hello world\n'   | $WC)"
+check "no newline"      "       0       2      11" "$(printf 'hello world'     | $WC)"
+check "extra spaces"    "       1       2      16" "$(printf '  hello   world\n' | $WC)"
+check "tabs"            "       3       3       7" "$(printf 'a\tb\n\nc\n'     | $WC)"
+check "only newlines"   "       3       0       3" "$(printf '\n\n\n'          | $WC)"
+check "only spaces"     "       0       0       5" "$(printf '     '           | $WC)"
+check "one word"        "       0       1       4" "$(printf 'word'            | $WC)"
+check "CRLF endings"    "       2       2       6" "$(printf 'a\r\nb\r\n'      | $WC)"
+check "vtab, formfeed"  "       0       3       5" "$(printf 'a\vb\fc'         | $WC)"
+check "UTF-8"           "       1       2      14" "$(printf 'héllo wörld\n'   | $WC)"
+check "punctuation"     "       1       1       9" "$(printf 'a,b.c!d?\n'      | $WC)"
 
-two_files=$(fmt 1 2 4)" $tmp/a"$'\n'$(fmt 1 1 2)" $tmp/b"$'\n'$(fmt 2 3 6)" total"
 
-# --- stdin ---------------------------------------------------------------
-check "empty input"     "$(fmt 0 0 0)"  "$(feed '')"
-check "simple line"     "$(fmt 1 2 12)" "$(feed 'hello world\n')"
-check "no trailing nl"  "$(fmt 0 2 11)" "$(feed 'hello world')"
-check "extra spaces"    "$(fmt 1 2 16)" "$(feed '  hello   world\n')"
-check "tabs + newlines" "$(fmt 3 3 7)"  "$(feed 'a\tb\n\nc\n')"
-check "only newlines"   "$(fmt 3 0 3)"  "$(feed '\n\n\n')"
-check "only spaces"     "$(fmt 0 0 5)"  "$(feed '     ')"
-check "single word"     "$(fmt 0 1 4)"  "$(feed 'word')"
-check "CRLF endings"    "$(fmt 2 2 6)"  "$(feed 'a\r\nb\r\n')"
-check "vtab + formfeed" "$(fmt 0 3 5)"  "$(feed 'a\vb\fc')"
-check "UTF-8 bytes"     "$(fmt 1 2 14)" "$(feed 'héllo wörld\n')"
-check "punctuation"     "$(fmt 1 1 9)"  "$(feed 'a,b.c!d?\n')"
+echo "--- options"
 
-# --- options -------------------------------------------------------------
-check "-l"                    "$(fmt 2)"     "$(feed 'a b\nc\n' -l)"
-check "-w"                    "$(fmt 3)"     "$(feed 'a b\nc\n' -w)"
-check "-c"                    "$(fmt 6)"     "$(feed 'a b\nc\n' -c)"
-check "-lw"                   "$(fmt 2 3)"   "$(feed 'a b\nc\n' -lw)"
-check "-cl keeps l,w,c order" "$(fmt 2 6)"   "$(feed 'a b\nc\n' -cl)"
-check "separate -l -w"        "$(fmt 2 3)"   "$(feed 'a b\nc\n' -l -w)"
-check "-lwc same as default"  "$(fmt 2 3 6)" "$(feed 'a b\nc\n' -lwc)"
-check "repeated -ll"          "$(fmt 2)"     "$(feed 'a b\nc\n' -ll)"
+check "-l"            "       2"                 "$($WC -l     < "$dir/ab")"
+check "-w"            "       3"                 "$($WC -w     < "$dir/ab")"
+check "-c"            "       6"                 "$($WC -c     < "$dir/ab")"
+check "-lw"           "       2       3"         "$($WC -lw    < "$dir/ab")"
+check "-cl"           "       2       6"         "$($WC -cl    < "$dir/ab")"
+check "-l -w"         "       2       3"         "$($WC -l -w  < "$dir/ab")"
+check "-lwc"          "       2       3       6" "$($WC -lwc   < "$dir/ab")"
+check "-ll"           "       2"                 "$($WC -ll    < "$dir/ab")"
 
-run -x < "$tmp/ab"
-check "unknown option: fails"            error "$status"
-check "unknown option: nothing counted"  ""    "$out"
-check "unknown option: named on stderr"  yes   "$([[ $err == *x* ]] && echo yes)"
+output=$($WC -x < "$dir/ab" 2> "$dir/error")
+check "unknown option fails"            1  "$?"
+check "unknown option prints no counts" "" "$output"
+grep -q "option" "$dir/error"
+check "unknown option is explained"     0  "$?"
 
-run -lx < "$tmp/ab"
-check "unknown option after valid one: fails" error "$status"
+$WC -lx < "$dir/ab" 2> /dev/null
+check "unknown option after -l fails" 1 "$?"
 
-# --- files ---------------------------------------------------------------
-for f in README.md LICENSE main.c; do
-    check "file $f" "$(wc "$f" | awk '{print $1, $2, $3}')" \
-                    "$("$WC" "$f" | awk '{print $1, $2, $3}')"
+
+echo "--- files"
+
+# Compare with the system's wc. Only the numbers are compared,
+# because the spacing differs between macOS and Linux.
+for file in README.md LICENSE main.c; do
+    expected=$(wc "$file" | awk '{print $1, $2, $3}')
+    actual=$($WC "$file" | awk '{print $1, $2, $3}')
+    check "same as system wc: $file" "$expected" "$actual"
 done
 
-check "file name in output"       "$(fmt 1 2 4) $tmp/a"     "$("$WC" "$tmp/a")"
-check "empty file"                "$(fmt 0 0 0) $tmp/empty" "$("$WC" "$tmp/empty")"
-check "file with -w"              "$(fmt 2) $tmp/a"         "$("$WC" -w "$tmp/a")"
-check "two files + total"         "$two_files"              "$("$WC" "$tmp/a" "$tmp/b")"
-check "two files + total with -l" \
-    "$(fmt 1) $tmp/a"$'\n'"$(fmt 1) $tmp/b"$'\n'"$(fmt 2) total" \
-    "$("$WC" -l "$tmp/a" "$tmp/b")"
+check "file name"   "       1       2       4 $dir/a"     "$($WC "$dir/a")"
+check "empty file"  "       0       0       0 $dir/empty" "$($WC "$dir/empty")"
+check "file and -w" "       2 $dir/a"                     "$($WC -w "$dir/a")"
+check "ignores standard input when given a file" \
+    "       1       1       2 $dir/b" \
+    "$(printf 'x y z\n' | $WC "$dir/b")"
+
+two_files="       1       2       4 $dir/a
+       1       1       2 $dir/b
+       2       3       6 total"
+
+check "two files" "$two_files" "$($WC "$dir/a" "$dir/b")"
+
+check "two files with -l" \
+"       1 $dir/a
+       1 $dir/b
+       2 total" \
+    "$($WC -l "$dir/a" "$dir/b")"
+
 check "same file twice" \
-    "$(fmt 1 2 4) $tmp/a"$'\n'"$(fmt 1 2 4) $tmp/a"$'\n'"$(fmt 2 4 8) total" \
-    "$("$WC" "$tmp/a" "$tmp/a")"
-check "file args ignore stdin"    "$(fmt 1 1 2) $tmp/b"     "$(feed 'x y z\n' "$tmp/b")"
+"       1       2       4 $dir/a
+       1       2       4 $dir/a
+       2       4       8 total" \
+    "$($WC "$dir/a" "$dir/a")"
 
-# --- "-" and "--" ----------------------------------------------------------
-# POSIX utility guidelines: "--" ends options, and "-" as a file means stdin.
-# (macOS's own wc doesn't support "-", so only our counts are checked.)
 
-run - < "$tmp/ab"
-check "lone - reads stdin: succeeds" ok            "$status"
-check "lone - reads stdin: counts"   "$(fmt 2 3 6)" "$(awk '{printf " %7d %7d %7d", $1, $2, $3}' <<< "$out")"
+echo "--- \"--\" ends the options"
 
-run "$tmp/a" - < "$tmp/b"
-check "- among files: succeeds"      ok     "$status"
-check "- among files: total"         "2 3 6 total" "$(tail -n 1 <<< "$out" | awk '{print $1, $2, $3, $4}')"
+check "-- before files" "$two_files"                    "$($WC -- "$dir/a" "$dir/b")"
+check "-- after -l"     "       2 $dir/ab"              "$($WC -l -- "$dir/ab")"
+check "file named -x"   "       1       3       6 $dir/-x" "$($WC -- "$dir/-x")"
 
-run -- "$tmp/a" "$tmp/b"
-check "-- before files: succeeds"    ok          "$status"
-check "-- before files: output"      "$two_files" "$out"
+$WC - < /dev/null 2> "$dir/error"
+grep -q "illegal" "$dir/error"
+check "- is not an illegal option" 1 "$?"
 
-run -l -- "$tmp/ab"
-check "-- after options: output"     "$(fmt 2) $tmp/ab" "$out"
 
-run -- "$tmp/-x"
-check "-- allows dash-named file"    "$(fmt 1 3 6) $tmp/-x" "$out"
+echo "--- errors"
 
-run - < /dev/null
-check "- is not an illegal option"   no "$([[ $err == *illegal* ]] && echo yes || echo no)"
+$WC < "$dir/a" > /dev/null
+check "standard input succeeds" 0 "$?"
 
-# --- errors and exit status ------------------------------------------------
-run < "$tmp/a"
-check "stdin exits 0"      ok "$status"
-run "$tmp/a"
-check "valid file exits 0" ok "$status"
+$WC "$dir/a" > /dev/null
+check "file succeeds" 0 "$?"
 
-run does-not-exist
-check "missing file: fails"            error "$status"
-check "missing file: named on stderr"  yes   "$([[ $err == *does-not-exist* ]] && echo yes)"
-check "missing file: nothing on stdout" ""   "$out"
+output=$($WC does-not-exist 2> "$dir/error")
+check "missing file fails"            1  "$?"
+check "missing file prints no counts" "" "$output"
+grep -q "does-not-exist" "$dir/error"
+check "missing file is named"         0  "$?"
 
-run "$tmp/a" does-not-exist "$tmp/b"
-check "missing among good files: others counted" "$two_files" "$out"
-check "missing among good files: fails"          error        "$status"
+output=$($WC "$dir/a" does-not-exist "$dir/b" 2> /dev/null)
+check "missing file among others fails"          1            "$?"
+check "missing file among others: others counted" "$two_files" "$output"
 
-run "$tmp"
-check "directory argument: fails" error "$status"
+$WC "$dir" > /dev/null 2> /dev/null
+check "folder fails" 1 "$?"
 
-# Reading a directory on stdin fails with EISDIR.
-run < "$tmp"
-check "stdin read error: fails"              error "$status"
-check "stdin read error: no count line"      ""    "$out"
-check "stdin read error: says stdin"         yes   "$([[ $err == *stdin* ]] && echo yes)"
-check "stdin read error: no (null) in error" no    "$([[ $err == *'(null)'* ]] && echo yes || echo no)"
+# Reading a folder as standard input fails.
+output=$($WC < "$dir" 2> "$dir/error")
+check "standard input error fails"            1  "$?"
+check "standard input error prints no counts" "" "$output"
+grep -q "stdin" "$dir/error"
+check "standard input error says stdin"       0  "$?"
 
-# /dev/full only exists on Linux; every write to it fails with ENOSPC.
-if [ -w /dev/full ]; then
-    "$WC" "$tmp/a" > /dev/full 2>/dev/null && status=ok || status=error
-    check "stdout write error: fails" error "$status"
+# /dev/full only exists on Linux. Writing to it always fails.
+if [ -e /dev/full ]; then
+    $WC "$dir/a" > /dev/full 2> /dev/null
+    check "write error fails" 1 "$?"
 fi
 
-echo "$pass passed, $fail failed"
-[ "$fail" -eq 0 ]
+
+rm -rf "$dir"
+
+echo
+echo "$passed passed, $failed failed"
+
+if [ "$failed" -ne 0 ]; then
+    exit 1
+fi

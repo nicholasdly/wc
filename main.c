@@ -2,7 +2,11 @@
 #include <errno.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <err.h>
+
+#define BSIZE 64000
 
 typedef struct {
     bool lines;
@@ -16,12 +20,12 @@ typedef struct {
     unsigned long long bytes;
 } Counts;
 
-bool is_opt(const char* arg) {
+static bool is_opt(const char* arg) {
     return arg[0] == '-';
 }
 
-void parse(Options* opts, const char* arg) {
-    for (size_t i = 0; arg[i] != '\0'; i++) {
+static void parse(Options* opts, const char* arg) {
+    for (size_t i = 1; arg[i] != '\0'; i++) {
         switch (arg[i]) {
             case 'l':
                 opts->lines = true;
@@ -32,37 +36,45 @@ void parse(Options* opts, const char* arg) {
             case 'c':
                 opts->bytes = true;
                 break;
+            default:
+                err(1, "illegal option -- %c", arg[i]);
         }
     }
 }
 
-Counts count(FILE* fp) {
+static Counts count(FILE* fp) {
     Counts counts = {0, 0, 0};
 
-    int ch;
+    unsigned char buf[BSIZE];
+    size_t n;
+
     bool in_word = false;
 
-    while ((ch = fgetc(fp)) != EOF) {
-        if (ch == '\n') counts.lines++;
+    while ((n = fread(buf, 1, sizeof buf, fp)) > 0) {
+        for (size_t i = 0; i < n; i++) {
+            unsigned char ch = buf[i];
 
-        if (isspace(ch)) {
-            in_word = false;
-        } else if (!in_word) {
-            in_word = true;
-            counts.words++;
+            if (ch == '\n') counts.lines++;
+            if (isspace(ch)) {
+                in_word = false;
+            } else if (!in_word) {
+                in_word = true;
+                counts.words++;
+            }
         }
 
-        counts.bytes++;
+        counts.bytes += n;
     }
 
     return counts;
 }
 
-void display(const Counts* counts, const Options* opts, const char* suffix) {
+static void display(const Counts* counts, const Options* opts, const char* suffix) {
     if (opts->lines) printf(" %7llu", counts->lines);
     if (opts->words) printf(" %7llu", counts->words);
     if (opts->bytes) printf(" %7llu", counts->bytes);
 
+    // If all options are disabled (default behavior), display all counts.
     if (!opts->lines && !opts->words && !opts->bytes) {
         printf(" %7llu %7llu %7llu", counts->lines, counts->words, counts->bytes);
     }
@@ -75,7 +87,7 @@ void display(const Counts* counts, const Options* opts, const char* suffix) {
 }
 
 int main(int argc, char* argv[]) {
-    bool had_error = false;
+    int status = 0;
     FILE* fp = stdin;
 
     Options opts = {false, false, false};
@@ -95,16 +107,16 @@ int main(int argc, char* argv[]) {
     for (; offset < argc - i; offset++) {
         fp = fopen(argv[i + offset], "r");
         if (fp == NULL) {
-            fprintf(stderr, "%s: %s: open: %s\n", argv[0], argv[i + offset], strerror(errno));
-            had_error = true;
+            warn("%s: open", argv[i + offset]);
+            status = 1;
             continue;
         }
 
         counts = count(fp);
         if (ferror(fp)) {
-            fprintf(stderr, "%s: %s: read: %s\n", argv[0], argv[i + offset], strerror(errno));
             fclose(fp);
-            had_error = true;
+            warn("%s: read", argv[i + offset]);
+            status = 1;
             continue;
         }
 
@@ -120,10 +132,18 @@ int main(int argc, char* argv[]) {
     // equal to the number of files attempted to be read at this point.
     if (offset == 0) {
         counts = count(fp);
+        if (ferror(fp)) {
+            err(1, "stdin: read");
+        }
+
         display(&counts, &opts, NULL);
     } else if (offset > 1) {
         display(&total, &opts, "total");
     }
 
-    return had_error ? 1 : 0;
+    if (ferror(stdout)) {
+        err(1, "stdout: write");
+    }
+
+    return status;
 }
